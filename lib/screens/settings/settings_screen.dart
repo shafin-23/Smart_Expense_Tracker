@@ -255,10 +255,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       context: context,
       applicationName: 'Smart Expense Tracker',
       applicationVersion: '1.0.0',
-      applicationIcon: const Icon(
-        Icons.account_balance_wallet_rounded,
-        size: 40,
-        color: AppColors.primary,
+      applicationIcon: ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: Image.asset(
+          'assets/images/app_logo.png',
+          height: 44,
+          width: 44,
+          fit: BoxFit.cover,
+        ),
       ),
       applicationLegalese: '© 2026 Smart Expense Tracker',
     );
