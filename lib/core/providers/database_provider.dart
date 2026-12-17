@@ -1,9 +1,8 @@
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../database/app_database.dart';
 
-// Main Database Provider
+// Main Database Provider (instantiated lazily on native platforms for local/guest storage)
 final databaseProvider = Provider<AppDatabase>((ref) {
   final database = AppDatabase();
 
@@ -22,9 +21,4 @@ final transactionDaoProvider = Provider((ref) {
 // Budget DAO Provider
 final budgetDaoProvider = Provider((ref) {
   return ref.watch(databaseProvider).budgetDao;
-});
-
-// Expense DAO Provider (New Assignment Feature)
-final expenseDaoProvider = Provider((ref) {
-  return ref.watch(databaseProvider).expenseDao;
 });

@@ -1,7 +1,6 @@
-
 import 'dart:async';
-import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
@@ -10,90 +9,110 @@ class NotificationService {
   NotificationService._();
 
   static final FlutterLocalNotificationsPlugin _plugin =
-  FlutterLocalNotificationsPlugin();
+      FlutterLocalNotificationsPlugin();
 
   static const int _dailyReminderId = 1001;
-  static const String _channelId = 'expense_tracker_notifications';
+  static const String _reminderChannelId = 'expense_tracker_notifications';
+  static const String _budgetChannelId = 'expense_tracker_budget_alerts';
 
   static bool _initialized = false;
   static Timer? _windowsReminderTimer;
-
   static tz.Location? _dhaka;
 
-  // Initialize notification plugin.
+  static bool get _isAndroid =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+  static bool get _isWindows =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+
+  static bool get _isSupportedPlatform => _isAndroid || _isWindows;
+
+  /// Initialize local notifications safely across Android, Windows, and Web.
   static Future<void> initialize() async {
-    if (_initialized) return;
+    if (_initialized || !_isSupportedPlatform) return;
 
-    tz_data.initializeTimeZones();
-    _dhaka = tz.getLocation('Asia/Dhaka');
+    try {
+      tz_data.initializeTimeZones();
+      _dhaka = tz.getLocation('Asia/Dhaka');
 
-    const androidSettings =
-    AndroidInitializationSettings('@mipmap/ic_launcher');
+      const androidSettings =
+          AndroidInitializationSettings('@mipmap/ic_launcher');
 
-    final windowsSettings = WindowsInitializationSettings(
-      appName: 'Smart Expense Tracker',
-      appUserModelId: 'com.example.expense_tracker',
-      guid: 'd49b0314-ee7a-4626-bf79-97cdb8a991bb',
-    );
+      final windowsSettings = WindowsInitializationSettings(
+        appName: 'Smart Expense Tracker',
+        appUserModelId: 'com.example.expense_tracker',
+        guid: 'd49b0314-ee7a-4626-bf79-97cdb8a991bb',
+      );
 
-    final initializationSettings = InitializationSettings(
-      android: androidSettings,
-      windows: windowsSettings,
-    );
+      final initializationSettings = InitializationSettings(
+        android: androidSettings,
+        windows: windowsSettings,
+      );
 
-    await _plugin.initialize(
-      settings: initializationSettings,
-    );
+      await _plugin.initialize(
+        settings: initializationSettings,
+      );
 
-    _initialized = true;
+      _initialized = true;
+    } catch (e) {
+      debugPrint('NotificationService initialization skipped: $e');
+    }
   }
 
-  // Enable notifications and schedule daily reminder.
+  /// Enable daily reminders and request notification permission on Android.
   static Future<bool> enableNotifications() async {
-    await initialize();
+    if (kIsWeb) {
+      // Budget alerts appear in-app on Web; OS scheduling is native-only.
+      return true;
+    }
 
-    if (Platform.isAndroid) {
-      final androidPlugin = _plugin
-          .resolvePlatformSpecificImplementation<
+    await initialize();
+    if (!_initialized) return false;
+
+    if (_isAndroid) {
+      final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin>();
 
       if (androidPlugin != null) {
         final notificationPermission =
-        await androidPlugin.requestNotificationsPermission();
+            await androidPlugin.requestNotificationsPermission();
 
         if (notificationPermission == false) {
           return false;
         }
 
         final exactAlarmPermission =
-        await androidPlugin.requestExactAlarmsPermission();
+            await androidPlugin.requestExactAlarmsPermission();
 
         await _scheduleAndroidReminder(
           exactAlarmGranted: exactAlarmPermission == true,
         );
       }
-    } else if (Platform.isWindows) {
+    } else if (_isWindows) {
       _scheduleWindowsReminder();
     }
 
     return true;
   }
 
-  // Disable notifications.
+  /// Disable scheduled daily reminders.
   static Future<void> disableNotifications() async {
     _windowsReminderTimer?.cancel();
     _windowsReminderTimer = null;
 
     if (!_initialized) return;
 
-    await _plugin.cancel(id: _dailyReminderId);
+    try {
+      await _plugin.cancel(id: _dailyReminderId);
+    } catch (e) {
+      debugPrint('Failed to cancel reminder notification: $e');
+    }
   }
 
-  // Schedule Android reminder every day at 10 PM Bangladesh time.
   static Future<void> _scheduleAndroidReminder({
     required bool exactAlarmGranted,
   }) async {
-    final location = _dhaka!;
+    final location = _dhaka ?? tz.UTC;
     final now = tz.TZDateTime.now(location);
 
     var scheduledDate = tz.TZDateTime(
@@ -114,11 +133,11 @@ class NotificationService {
     await _plugin.zonedSchedule(
       id: _dailyReminderId,
       title: 'Daily Expense Reminder',
-      body: 'আজকের আয়-ব্যয়ের হিসাবটি যোগ করতে ভুলবে না!',
+      body: 'Don\'t forget to log today\'s income & expenses!',
       scheduledDate: scheduledDate,
       notificationDetails: const NotificationDetails(
         android: AndroidNotificationDetails(
-          _channelId,
+          _reminderChannelId,
           'Expense Tracker Reminders',
           channelDescription: 'Daily expense entry reminders',
           importance: Importance.high,
@@ -132,11 +151,10 @@ class NotificationService {
     );
   }
 
-  // Windows reminder while the application is running.
   static void _scheduleWindowsReminder() {
     _windowsReminderTimer?.cancel();
 
-    final location = _dhaka!;
+    final location = _dhaka ?? tz.UTC;
     final now = tz.TZDateTime.now(location);
 
     var nextReminder = tz.TZDateTime(
@@ -160,50 +178,70 @@ class NotificationService {
     });
   }
 
-  // Show daily reminder immediately.
+  /// Show daily reminder immediately.
   static Future<void> showDailyReminder() async {
+    if (!_isSupportedPlatform) return;
     await initialize();
+    if (!_initialized) return;
 
     await _plugin.show(
       id: _dailyReminderId,
       title: 'Daily Expense Reminder',
-      body: 'আজকের আয়-ব্যয়ের হিসাবটি যোগ করতে ভুলবে না!',
+      body: 'Don\'t forget to log today\'s income & expenses!',
       notificationDetails: const NotificationDetails(
         android: AndroidNotificationDetails(
-          _channelId,
+          _reminderChannelId,
           'Expense Tracker Reminders',
           channelDescription: 'Daily expense entry reminders',
           importance: Importance.high,
           priority: Priority.high,
         ),
+        windows: WindowsNotificationDetails(),
       ),
     );
   }
 
-  // Notify when a category budget is exceeded.
+  /// Trigger a high-priority notification when a category budget is exceeded.
   static Future<void> showBudgetExceeded({
-    required int budgetId,
+    required int notificationId,
     required String category,
     required double spent,
     required double limit,
     required String currencySymbol,
   }) async {
+    if (!_isSupportedPlatform) return;
     await initialize();
+    if (!_initialized) return;
 
-    await _plugin.show(
-      id: 2000 + budgetId,
-      title: 'Budget Limit Exceeded!',
-      body:
-      '$category budget exceeded. Spent: $currencySymbol${spent.toStringAsFixed(2)}, Limit: $currencySymbol${limit.toStringAsFixed(2)}',
-      notificationDetails: const NotificationDetails(
-        android: AndroidNotificationDetails(
-          _channelId,
-          'Expense Tracker Reminders',
-          channelDescription: 'Budget limit alerts',
-          importance: Importance.high,
-          priority: Priority.high,
+    final exceededBy = (spent - limit).clamp(0, double.infinity);
+
+    try {
+      if (_isAndroid) {
+        final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin>();
+        await androidPlugin?.requestNotificationsPermission();
+      }
+
+      await _plugin.show(
+        id: 2000 + (notificationId.abs() % 10000),
+        title: 'Budget Limit Crossed — $category',
+        body:
+            'Your $category budget limit ($currencySymbol${limit.toStringAsFixed(0)}) '
+            'has been crossed! Spent: $currencySymbol${spent.toStringAsFixed(0)} '
+            '(+$currencySymbol${exceededBy.toStringAsFixed(0)} over).',
+        notificationDetails: const NotificationDetails(
+          android: AndroidNotificationDetails(
+            _budgetChannelId,
+            'Budget Limit Alerts',
+            channelDescription: 'Alerts when spending crosses a category budget',
+            importance: Importance.max,
+            priority: Priority.high,
+          ),
+          windows: WindowsNotificationDetails(),
         ),
-      ),
-    );
+      );
+    } catch (e) {
+      debugPrint('Budget exceeded notification failed: $e');
+    }
   }
 }

@@ -1,11 +1,11 @@
 {
-    "name": "expense_tracker",
-    "short_name": "expense_tracker",
+    "name": "Smart Expense Tracker",
+    "short_name": "Expense Tracker",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new smart expense traacke Flutter project.",
+    "background_color": "#0A0F1A",
+    "theme_color": "#10B981",
+    "description": "Smart Expense Tracker — Track income, expenses, budgets, and analytics with cloud sync.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

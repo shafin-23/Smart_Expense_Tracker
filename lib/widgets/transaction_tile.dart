@@ -1,127 +1,152 @@
-
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
 
+import '../core/constants/categories.dart';
 import '../core/theme/app_theme.dart';
 import '../models/transaction_model.dart';
 import '../providers/app_preferences_provider.dart';
 
 class TransactionTile extends ConsumerWidget {
   final TransactionModel transaction;
+  final VoidCallback? onEdit;
   final VoidCallback? onDelete;
 
   const TransactionTile({
     super.key,
     required this.transaction,
+    this.onEdit,
     this.onDelete,
   });
 
-  IconData get categoryIcon {
-    switch (transaction.category) {
-      case 'Food':
-        return Icons.restaurant;
-      case 'Shopping':
-        return Icons.shopping_bag_outlined;
-      case 'Transport':
-        return Icons.directions_car_outlined;
-      case 'Entertainment':
-        return Icons.movie_outlined;
-      case 'Health':
-        return Icons.medical_services_outlined;
-      case 'Income':
-        return Icons.account_balance_wallet_outlined;
-      default:
-        return Icons.category_outlined;
-    }
-  }
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final colors = context.appColors;
     final isIncome = transaction.isIncome;
-
-    final preferences = ref.watch(appPreferencesProvider);
-    final currencySymbol = preferences.currencySymbol;
+    final amountColor = isIncome ? AppColors.income : AppColors.expense;
+    final categoryColor = AppCategories.colorFor(transaction.category);
+    final currencySymbol = ref.watch(appPreferencesProvider).currencySymbol;
+    final fmt = NumberFormat('#,##0.##');
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(13),
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(17),
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: colors.border),
       ),
       child: Row(
         children: [
           Container(
-            height: 46,
-            width: 46,
+            height: 44,
+            width: 44,
             decoration: BoxDecoration(
-              color: (isIncome
-                  ? AppColors.income
-                  : AppColors.expense)
-                  .withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(14),
+              color: categoryColor.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(13),
             ),
             child: Icon(
-              categoryIcon,
-              color: isIncome
-                  ? AppColors.income
-                  : AppColors.expense,
+              AppCategories.iconFor(transaction.category),
+              color: categoryColor,
+              size: 22,
             ),
           ),
-
-          const SizedBox(width: 13),
-
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   transaction.title,
-                  style: const TextStyle(
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
                     fontWeight: FontWeight.w600,
-                    color: AppColors.textPrimary,
+                    fontSize: 14.5,
+                    color: colors.textPrimary,
                   ),
                 ),
-
-                const SizedBox(height: 5),
-
+                const SizedBox(height: 4),
                 Text(
-                  '${transaction.category} • '
-                      '${transaction.date.day}/${transaction.date.month}',
-                  style: const TextStyle(
-                    color: AppColors.textSecondary,
+                  '${transaction.category} • ${DateFormat('d MMM yyyy').format(transaction.date)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: colors.textSecondary,
                     fontSize: 12,
                   ),
                 ),
+                if (transaction.note != null &&
+                    transaction.note!.trim().isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    transaction.note!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: colors.textSecondary.withValues(alpha: 0.8),
+                      fontSize: 11.5,
+                      fontStyle: FontStyle.italic,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
-
-          Text(
-            '${isIncome ? '+' : '-'}'
-                '$currencySymbol'
-                '${transaction.amount.toStringAsFixed(0)}',
-            style: TextStyle(
-              fontWeight: FontWeight.bold,
-              fontSize: 14,
-              color: isIncome
-                  ? AppColors.income
-                  : AppColors.expense,
-            ),
-          ),
-
-          if (onDelete != null) ...[
-            const SizedBox(width: 5),
-
-            IconButton(
-              onPressed: onDelete,
-              icon: const Icon(
-                Icons.delete_outline,
-                color: AppColors.textSecondary,
-                size: 20,
+          const SizedBox(width: 8),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                '${isIncome ? '+' : '-'}$currencySymbol${fmt.format(transaction.amount)}',
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 14,
+                  color: amountColor,
+                ),
               ),
-            ),
-          ],
+              if (onEdit != null || onDelete != null) ...[
+                const SizedBox(height: 4),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (onEdit != null)
+                      IconButton(
+                        onPressed: onEdit,
+                        tooltip: 'Edit transaction',
+                        visualDensity: VisualDensity.compact,
+                        constraints: const BoxConstraints(
+                          minWidth: 30,
+                          minHeight: 30,
+                        ),
+                        padding: EdgeInsets.zero,
+                        icon: Icon(
+                          Icons.edit_outlined,
+                          color: Theme.of(context).colorScheme.primary,
+                          size: 18,
+                        ),
+                      ),
+                    if (onDelete != null)
+                      IconButton(
+                        onPressed: onDelete,
+                        tooltip: 'Delete transaction',
+                        visualDensity: VisualDensity.compact,
+                        constraints: const BoxConstraints(
+                          minWidth: 30,
+                          minHeight: 30,
+                        ),
+                        padding: EdgeInsets.zero,
+                        icon: const Icon(
+                          Icons.delete_outline_rounded,
+                          color: AppColors.expense,
+                          size: 18,
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ],
+          ),
         ],
       ),
     );

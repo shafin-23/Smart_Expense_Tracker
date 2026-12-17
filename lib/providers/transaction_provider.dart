@@ -1,38 +1,64 @@
+import 'dart:async';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../models/transaction_model.dart';
-import '../core/providers/database_provider.dart';
 import '../core/database/app_database.dart' as db;
+import '../core/providers/database_provider.dart';
+import '../models/transaction_model.dart';
+import '../services/budget_alert_service.dart';
+import '../services/firestore_repository.dart';
+import '../services/notification_service.dart';
+import '../services/web_local_storage.dart';
+import 'app_preferences_provider.dart';
+import 'auth_provider.dart';
+import 'budget_provider.dart';
 
 final transactionsProvider =
-NotifierProvider<TransactionNotifier, List<TransactionModel>>(
+    NotifierProvider<TransactionNotifier, List<TransactionModel>>(
   TransactionNotifier.new,
 );
 
 class TransactionNotifier extends Notifier<List<TransactionModel>> {
+  StreamSubscription<List<TransactionModel>>? _cloudSub;
+  StreamSubscription<List<db.Transaction>>? _localSub;
+
   @override
   List<TransactionModel> build() {
-    final dao = ref.watch(transactionDaoProvider);
-
-    final subscription = dao.watchTransactions().listen(
-          (transactions) {
-        debugPrint(
-          'TRANSACTION STREAM: ${transactions.length} records received',
-        );
-
-        state = transactions.map(_toModel).toList();
-      },
-      onError: (error, stackTrace) {
-        debugPrint('TRANSACTION STREAM ERROR: $error');
-        debugPrintStack(stackTrace: stackTrace);
-      },
-    );
+    final authState = ref.watch(authProvider);
 
     ref.onDispose(() {
-      subscription.cancel();
+      _cloudSub?.cancel();
+      _localSub?.cancel();
     });
+
+    if (authState.isCloudUser) {
+      final repo = FirestoreRepository();
+      _cloudSub = repo.watchTransactions(authState.user!.uid).listen(
+        (transactions) => state = transactions,
+        onError: (error) =>
+            debugPrint('Cloud transaction stream error: $error'),
+      );
+      return [];
+    }
+
+    if (authState.status == AuthStatus.guest) {
+      if (kIsWeb) {
+        Future.microtask(() async {
+          state = await WebLocalStorage.loadTransactions();
+        });
+        return [];
+      }
+
+      final dao = ref.watch(transactionDaoProvider);
+      _localSub = dao.watchTransactions().listen(
+        (transactions) => state = transactions.map(_toModel).toList(),
+        onError: (error) =>
+            debugPrint('Local transaction stream error: $error'),
+      );
+      return [];
+    }
 
     return [];
   }
@@ -45,99 +71,141 @@ class TransactionNotifier extends Notifier<List<TransactionModel>> {
       amount: transaction.amount,
       date: transaction.date,
       isIncome: transaction.type == 'income',
+      note: transaction.note,
     );
   }
 
-  Future<void> _refreshTransactions() async {
-    final dao = ref.read(transactionDaoProvider);
+  /// Adds a transaction and returns a [BudgetAlertInfo] if it caused
+  /// a monthly category budget limit to be crossed.
+  Future<BudgetAlertInfo?> addTransaction(TransactionModel transaction) async {
+    final authState = ref.read(authProvider);
+    final existingSnapshot = List<TransactionModel>.from(state);
+    TransactionModel savedTx = transaction;
 
-    final transactions = await dao.getAllTransactions();
+    if (authState.isCloudUser) {
+      final docId = await FirestoreRepository().addTransaction(
+        authState.user!.uid,
+        transaction,
+      );
+      savedTx = transaction.copyWith(id: docId);
+    } else if (kIsWeb) {
+      final generatedId = DateTime.now().microsecondsSinceEpoch.toString();
+      savedTx = transaction.copyWith(id: generatedId);
+      final updated = [savedTx, ...state]
+        ..sort((a, b) => b.date.compareTo(a.date));
+      state = updated;
+      await WebLocalStorage.saveTransactions(updated);
+    } else {
+      final dao = ref.read(transactionDaoProvider);
+      final localId = await dao.addTransaction(
+        db.TransactionsCompanion.insert(
+          title: transaction.title,
+          amount: transaction.amount,
+          category: transaction.category,
+          type: transaction.isIncome ? 'income' : 'expense',
+          date: transaction.date,
+          note: Value(transaction.note),
+        ),
+      );
+      savedTx = transaction.copyWith(id: localId.toString());
+    }
 
-    debugPrint(
-      'DATABASE REFRESH: ${transactions.length} records found',
+    return _evaluateAndNotifyBudget(
+      savedTransaction: savedTx,
+      existingTransactions: existingSnapshot,
     );
-
-    state = transactions.map(_toModel).toList();
   }
 
-  Future<void> addTransaction(
-      TransactionModel transaction,
-      ) async {
-    final dao = ref.read(transactionDaoProvider);
+  /// Updates a transaction and returns a [BudgetAlertInfo] if the change
+  /// causes a monthly category budget limit to be crossed.
+  Future<BudgetAlertInfo?> updateTransaction(TransactionModel updated) async {
+    final authState = ref.read(authProvider);
+    final existingSnapshot = List<TransactionModel>.from(state);
 
-    debugPrint('ADDING TRANSACTION: ${transaction.title}');
-    debugPrint('TYPE: ${transaction.isIncome ? 'income' : 'expense'}');
+    if (authState.isCloudUser) {
+      await FirestoreRepository().updateTransaction(
+        authState.user!.uid,
+        updated,
+      );
+    } else if (kIsWeb) {
+      final next = state
+          .map((item) => item.id == updated.id ? updated : item)
+          .toList()
+        ..sort((a, b) => b.date.compareTo(a.date));
+      state = next;
+      await WebLocalStorage.saveTransactions(next);
+    } else {
+      final transactionId = int.tryParse(updated.id);
+      if (transactionId == null) return null;
 
-    final id = await dao.addTransaction(
-      db.TransactionsCompanion.insert(
-        title: transaction.title,
-        amount: transaction.amount,
-        category: transaction.category,
-        type: transaction.isIncome ? 'income' : 'expense',
-        date: transaction.date,
-      ),
+      final dao = ref.read(transactionDaoProvider);
+      final existing = await dao.getTransactionById(transactionId);
+      if (existing == null) return null;
+
+      await dao.updateTransaction(
+        existing.copyWith(
+          title: updated.title,
+          amount: updated.amount,
+          category: updated.category,
+          type: updated.isIncome ? 'income' : 'expense',
+          date: updated.date,
+          note: Value(updated.note),
+        ),
+      );
+    }
+
+    return _evaluateAndNotifyBudget(
+      savedTransaction: updated,
+      existingTransactions: existingSnapshot,
     );
-
-    debugPrint('INSERT SUCCESS. ID: $id');
-
-    await _refreshTransactions();
   }
 
   Future<void> deleteTransaction(String id) async {
-    final transactionId = int.tryParse(id);
+    final authState = ref.read(authProvider);
 
-    if (transactionId == null) {
-      debugPrint('DELETE ERROR: Invalid ID $id');
+    if (authState.isCloudUser) {
+      await FirestoreRepository().deleteTransaction(authState.user!.uid, id);
       return;
     }
 
+    if (kIsWeb) {
+      final next = state.where((item) => item.id != id).toList();
+      state = next;
+      await WebLocalStorage.saveTransactions(next);
+      return;
+    }
+
+    final transactionId = int.tryParse(id);
+    if (transactionId == null) return;
+
     final dao = ref.read(transactionDaoProvider);
-
-    final deletedCount =
     await dao.deleteTransaction(transactionId);
-
-    debugPrint('DELETED RECORDS: $deletedCount');
-
-    await _refreshTransactions();
   }
 
-  Future<void> updateTransaction(
-      TransactionModel updated,
-      ) async {
-    final transactionId = int.tryParse(updated.id);
+  Future<BudgetAlertInfo?> _evaluateAndNotifyBudget({
+    required TransactionModel savedTransaction,
+    required List<TransactionModel> existingTransactions,
+  }) async {
+    final budgets = ref.read(budgetsProvider);
+    final currencySymbol = ref.read(appPreferencesProvider).currencySymbol;
 
-    if (transactionId == null) {
-      debugPrint('UPDATE ERROR: Invalid ID ${updated.id}');
-      return;
-    }
-
-    final dao = ref.read(transactionDaoProvider);
-
-    final transactions = await dao.getAllTransactions();
-
-    final index = transactions.indexWhere(
-          (transaction) => transaction.id == transactionId,
+    final alert = BudgetAlertService.checkBudgetExceeded(
+      savedTransaction: savedTransaction,
+      existingTransactions: existingTransactions,
+      budgets: budgets,
+      currencySymbol: currencySymbol,
     );
 
-    if (index == -1) {
-      debugPrint('UPDATE ERROR: Transaction not found');
-      return;
+    if (alert != null) {
+      await NotificationService.showBudgetExceeded(
+        notificationId: alert.category.hashCode,
+        category: alert.category,
+        spent: alert.spent,
+        limit: alert.limit,
+        currencySymbol: alert.currencySymbol,
+      );
     }
 
-    final existing = transactions[index];
-
-    await dao.updateTransaction(
-      existing.copyWith(
-        title: updated.title,
-        amount: updated.amount,
-        category: updated.category,
-        type: updated.isIncome ? 'income' : 'expense',
-        date: updated.date,
-      ),
-    );
-
-    debugPrint('UPDATE SUCCESS: ${updated.title}');
-
-    await _refreshTransactions();
+    return alert;
   }
 }

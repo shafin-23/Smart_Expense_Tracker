@@ -30,6 +30,12 @@ class TransactionDao extends DatabaseAccessor<AppDatabase>
         .watch();
   }
 
+  // Get single transaction by ID
+  Future<Transaction?> getTransactionById(int id) {
+    return (select(transactions)..where((t) => t.id.equals(id)))
+        .getSingleOrNull();
+  }
+
   // Update transaction
   Future<bool> updateTransaction(Transaction entry) {
     return update(transactions).replace(entry);

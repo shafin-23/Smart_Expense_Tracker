@@ -1,6 +1,6 @@
-
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../providers/app_preferences_provider.dart';
 
@@ -18,8 +18,13 @@ class BalanceCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final preferences = ref.watch(appPreferencesProvider);
-    final currencySymbol = preferences.currencySymbol;
+    final currencySymbol = ref.watch(appPreferencesProvider).currencySymbol;
+    final balanceFmt = NumberFormat('#,##0.00');
+    final compactFmt = NumberFormat('#,##0.##');
+
+    final savingsRate = income > 0
+        ? (((income - expense) / income) * 100).clamp(-999.0, 100.0)
+        : null;
 
     return Container(
       width: double.infinity,
@@ -28,94 +33,139 @@ class BalanceCard extends ConsumerWidget {
         borderRadius: BorderRadius.circular(24),
         gradient: const LinearGradient(
           colors: [
-            Color(0xFF126B4A),
-            Color(0xFF103A32),
-            Color(0xFF172A2C),
+            Color(0xFF065F46),
+            Color(0xFF0F3D3E),
+            Color(0xFF1E293B),
           ],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF065F46).withValues(alpha: 0.25),
+            blurRadius: 24,
+            offset: const Offset(0, 12),
+          ),
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Row(
-            children: [
-              Icon(
-                Icons.account_balance_wallet_outlined,
-                color: Colors.white70,
-              ),
-              SizedBox(width: 8),
-              Text(
-                'Total Balance',
-                style: TextStyle(color: Colors.white70),
-              ),
-              Spacer(),
-              Icon(
-                Icons.more_horiz,
-                color: Colors.white,
-              ),
-            ],
-          ),
-
-          const SizedBox(height: 15),
-
-          Text(
-            '$currencySymbol${balance.toStringAsFixed(2)}',
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 32,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-
-          const SizedBox(height: 26),
-
           Row(
             children: [
-              Expanded(
-                child: _info(
-                  Icons.arrow_downward,
-                  'Income',
-                  income,
-                  currencySymbol,
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(
+                  Icons.account_balance_wallet_rounded,
+                  color: Colors.white,
+                  size: 18,
                 ),
               ),
-              Expanded(
-                child: _info(
-                  Icons.arrow_upward,
-                  'Expense',
-                  expense,
-                  currencySymbol,
+              const SizedBox(width: 10),
+              const Text(
+                'Total Net Balance',
+                style: TextStyle(
+                  color: Colors.white70,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w500,
                 ),
               ),
+              const Spacer(),
+              if (savingsRate != null)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    '${savingsRate >= 0 ? '+' : ''}${savingsRate.toStringAsFixed(0)}% saved',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
             ],
+          ),
+          const SizedBox(height: 18),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              '${balance < 0 ? '-' : ''}$currencySymbol${balanceFmt.format(balance.abs())}',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 34,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.5,
+              ),
+            ),
+          ),
+          const SizedBox(height: 24),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: 0.1),
+              ),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: _statItem(
+                    icon: Icons.arrow_downward_rounded,
+                    iconColor: const Color(0xFF34D399),
+                    title: 'Total Income',
+                    value: '$currencySymbol${compactFmt.format(income)}',
+                  ),
+                ),
+                Container(
+                  width: 1,
+                  height: 32,
+                  color: Colors.white.withValues(alpha: 0.14),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: _statItem(
+                    icon: Icons.arrow_upward_rounded,
+                    iconColor: const Color(0xFFFB7185),
+                    title: 'Total Expense',
+                    value: '$currencySymbol${compactFmt.format(expense)}',
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
     );
   }
 
-  Widget _info(
-      IconData icon,
-      String title,
-      double amount,
-      String currencySymbol,
-      ) {
+  Widget _statItem({
+    required IconData icon,
+    required Color iconColor,
+    required String title,
+    required String value,
+  }) {
     return Row(
       children: [
         CircleAvatar(
-          radius: 17,
-          backgroundColor: Colors.white.withValues(alpha: 0.15),
-          child: Icon(
-            icon,
-            size: 17,
-            color: Colors.white,
-          ),
+          radius: 16,
+          backgroundColor: iconColor.withValues(alpha: 0.18),
+          child: Icon(icon, size: 16, color: iconColor),
         ),
-
-        const SizedBox(width: 9),
-
+        const SizedBox(width: 10),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -124,18 +174,18 @@ class BalanceCard extends ConsumerWidget {
                 title,
                 style: const TextStyle(
                   color: Colors.white70,
-                  fontSize: 12,
+                  fontSize: 11.5,
                 ),
               ),
-
-              const SizedBox(height: 4),
-
+              const SizedBox(height: 2),
               Text(
-                '$currencySymbol${amount.toStringAsFixed(0)}',
+                value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   color: Colors.white,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 14.5,
                 ),
               ),
             ],

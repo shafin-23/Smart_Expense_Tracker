@@ -1,10 +1,14 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
 
+import '../../core/constants/categories.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/transaction_model.dart';
-import '../../providers/transaction_provider.dart';
 import '../../providers/app_preferences_provider.dart';
+import '../../providers/auth_provider.dart';
+import '../../providers/budget_provider.dart';
+import '../../providers/transaction_provider.dart';
 import '../../widgets/balance_card.dart';
 import '../../widgets/spending_chart.dart';
 import '../../widgets/transaction_tile.dart';
@@ -18,8 +22,7 @@ class HomeScreen extends ConsumerStatefulWidget {
 }
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
-  final TextEditingController _searchController =
-  TextEditingController();
+  final TextEditingController _searchController = TextEditingController();
 
   String _selectedCategory = 'All';
 
@@ -28,82 +31,43 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     DateTime.now().month,
   );
 
-  final List<String> _categories = [
-    'All',
-    'Food',
-    'Transport',
-    'Shopping',
-    'Bills',
-    'Education',
-    'Health',
-    'Entertainment',
-    'Salary',
-    'Freelancing',
-    'Business',
-    'Investment',
-    'Gift',
-    'Other',
-  ];
-
-  static const List<String> _monthNames = [
-    'January',
-    'February',
-    'March',
-    'April',
-    'May',
-    'June',
-    'July',
-    'August',
-    'September',
-    'October',
-    'November',
-    'December',
-  ];
-
   @override
   void dispose() {
     _searchController.dispose();
     super.dispose();
   }
 
-  String _formatMonth(DateTime date) {
-    return '${_monthNames[date.month - 1]} ${date.year}';
-  }
+  String _formatMonth(DateTime date) => DateFormat('MMMM yyyy').format(date);
 
-  List<DateTime> _getAvailableMonths(
-      List<TransactionModel> transactions,
-      ) {
-    final currentMonth = DateTime(
-      DateTime.now().year,
-      DateTime.now().month,
-    );
+  List<DateTime> _getAvailableMonths(List<TransactionModel> transactions) {
+    final currentMonth = DateTime(DateTime.now().year, DateTime.now().month);
 
     if (transactions.isEmpty) {
       return [currentMonth];
     }
 
-    final sortedDates = transactions.map((transaction) {
-      return DateTime(
-        transaction.date.year,
-        transaction.date.month,
-      );
-    }).toList()
+    final sortedMonths = transactions
+        .map((t) => DateTime(t.date.year, t.date.month))
+        .toList()
       ..sort((a, b) => a.compareTo(b));
 
-    final firstMonth = sortedDates.first;
+    final firstMonth = sortedMonths.first.isBefore(currentMonth)
+        ? sortedMonths.first
+        : currentMonth;
+    final lastMonth = sortedMonths.last.isAfter(currentMonth)
+        ? sortedMonths.last
+        : currentMonth;
 
     final totalMonths =
-        (currentMonth.year - firstMonth.year) * 12 +
-            currentMonth.month -
+        (lastMonth.year - firstMonth.year) * 12 +
+            lastMonth.month -
             firstMonth.month +
             1;
 
-    return List.generate(totalMonths, (index) {
-      return DateTime(
-        firstMonth.year,
-        firstMonth.month + index,
-      );
-    }).reversed.toList();
+    return List.generate(
+      totalMonths.clamp(1, 240),
+      (index) => DateTime(firstMonth.year, firstMonth.month + index),
+    ).reversed.toList();
   }
 
   void _changeMonth(int difference) {
@@ -111,18 +75,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final availableMonths = _getAvailableMonths(transactions);
 
     final currentIndex = availableMonths.indexWhere(
-          (month) =>
-      month.year == _selectedMonth.year &&
+      (month) =>
+          month.year == _selectedMonth.year &&
           month.month == _selectedMonth.month,
     );
 
     if (currentIndex == -1) return;
 
     final newIndex = currentIndex - difference;
-
-    if (newIndex < 0 || newIndex >= availableMonths.length) {
-      return;
-    }
+    if (newIndex < 0 || newIndex >= availableMonths.length) return;
 
     setState(() {
       _selectedMonth = availableMonths[newIndex];
@@ -132,64 +93,52 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   List<TransactionModel> _filterTransactions(
-      List<TransactionModel> transactions,
-      ) {
-    final searchText =
-    _searchController.text.trim().toLowerCase();
+    List<TransactionModel> transactions,
+  ) {
+    final searchText = _searchController.text.trim().toLowerCase();
 
     return transactions.where((transaction) {
-      final matchesSearch =
+      final matchesSearch = searchText.isEmpty ||
           transaction.title.toLowerCase().contains(searchText) ||
-              transaction.category.toLowerCase().contains(searchText);
+          transaction.category.toLowerCase().contains(searchText) ||
+          (transaction.note?.toLowerCase().contains(searchText) ?? false);
 
-      final matchesCategory =
-          _selectedCategory == 'All' ||
-              transaction.category == _selectedCategory;
+      final matchesCategory = _selectedCategory == 'All' ||
+          transaction.category == _selectedCategory;
 
       return matchesSearch && matchesCategory;
     }).toList();
   }
 
-  Future<void> _openTransactionScreen({
-    TransactionModel? transaction,
-  }) async {
+  Future<void> _openTransactionScreen({TransactionModel? transaction}) async {
     await Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) => AddTransactionScreen(
-          transaction: transaction,
-        ),
+        builder: (context) => AddTransactionScreen(transaction: transaction),
       ),
     );
   }
 
   Future<void> _deleteTransaction(
-      BuildContext context,
-      WidgetRef ref,
-      String id,
-      String title,
-      ) async {
+    BuildContext context,
+    String id,
+    String title,
+  ) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Delete Transaction?'),
-        content: Text(
-          'Are you sure you want to delete "$title"?',
-        ),
+        content: Text('Are you sure you want to delete "$title"?'),
         actions: [
           TextButton(
-            onPressed: () {
-              Navigator.pop(dialogContext, false);
-            },
+            onPressed: () => Navigator.pop(dialogContext, false),
             child: const Text('Cancel'),
           ),
           TextButton(
-            onPressed: () {
-              Navigator.pop(dialogContext, true);
-            },
+            onPressed: () => Navigator.pop(dialogContext, true),
             child: const Text(
               'Delete',
-              style: TextStyle(color: Colors.red),
+              style: TextStyle(color: AppColors.expense),
             ),
           ),
         ],
@@ -199,25 +148,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (confirmed != true) return;
 
     try {
-      await ref
-          .read(transactionsProvider.notifier)
-          .deleteTransaction(id);
-
+      await ref.read(transactionsProvider.notifier).deleteTransaction(id);
       if (!context.mounted) return;
-
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Transaction deleted successfully'),
-          behavior: SnackBarBehavior.floating,
-        ),
+        const SnackBar(content: Text('Transaction deleted successfully')),
       );
     } catch (e) {
       if (!context.mounted) return;
-
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Failed to delete transaction: $e'),
-          backgroundColor: Colors.red,
+          backgroundColor: AppColors.expense,
         ),
       );
     }
@@ -225,207 +166,239 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.appColors;
+    final primary = Theme.of(context).colorScheme.primary;
     final preferences = ref.watch(appPreferencesProvider);
+    final authState = ref.watch(authProvider);
+    final transactions = ref.watch(transactionsProvider);
+    final budgets = ref.watch(budgetsProvider);
     final currencySymbol = preferences.currencySymbol;
 
-    final transactions = ref.watch(transactionsProvider);
-
-    // All-time income.
     final allTimeIncome = transactions
         .where((item) => item.isIncome)
-        .fold<double>(
-      0,
-          (sum, item) => sum + item.amount,
-    );
-
-    // All-time expense.
+        .fold<double>(0, (sum, item) => sum + item.amount);
     final allTimeExpense = transactions
         .where((item) => !item.isIncome)
-        .fold<double>(
-      0,
-          (sum, item) => sum + item.amount,
-    );
-
-    // All-time balance.
+        .fold<double>(0, (sum, item) => sum + item.amount);
     final allTimeBalance = allTimeIncome - allTimeExpense;
 
-    // Transactions of selected month.
     final monthlyTransactions = transactions.where((item) {
       return item.date.year == _selectedMonth.year &&
           item.date.month == _selectedMonth.month;
     }).toList();
 
-    // Selected month income.
     final monthlyIncome = monthlyTransactions
         .where((item) => item.isIncome)
-        .fold<double>(
-      0,
-          (sum, item) => sum + item.amount,
-    );
-
-    // Selected month expense.
+        .fold<double>(0, (sum, item) => sum + item.amount);
     final monthlyExpense = monthlyTransactions
         .where((item) => !item.isIncome)
-        .fold<double>(
-      0,
-          (sum, item) => sum + item.amount,
+        .fold<double>(0, (sum, item) => sum + item.amount);
+
+    final monthlyIncomeCount =
+        monthlyTransactions.where((item) => item.isIncome).length;
+    final monthlyExpenseCount =
+        monthlyTransactions.where((item) => !item.isIncome).length;
+
+    // Check exceeded budgets for the selected month.
+    final exceededCategories = <String>[];
+    final selectedMonthBudgets = budgets.where(
+      (b) => b.month == _selectedMonth.month && b.year == _selectedMonth.year,
     );
+    for (final budget in selectedMonthBudgets) {
+      final spent = monthlyTransactions
+          .where(
+            (t) =>
+                !t.isIncome &&
+                t.category.toLowerCase() == budget.category.toLowerCase(),
+          )
+          .fold<double>(0, (sum, t) => sum + t.amount);
+      if (spent > budget.amount) {
+        exceededCategories.add(budget.category);
+      }
+    }
 
-    final monthlyIncomeCount = monthlyTransactions
-        .where((item) => item.isIncome)
-        .length;
-
-    final monthlyExpenseCount = monthlyTransactions
-        .where((item) => !item.isIncome)
-        .length;
-
-    // Sort selected month's transactions.
     final recentTransactions = [...monthlyTransactions]
       ..sort((a, b) => b.date.compareTo(a.date));
-
-    final filteredTransactions =
-    _filterTransactions(recentTransactions);
-
+    final filteredTransactions = _filterTransactions(recentTransactions);
     final availableMonths = _getAvailableMonths(transactions);
 
-    // Keep selected month valid if transaction history changes.
-    final selectedMonthExists = availableMonths.any(
-          (month) =>
-      month.year == _selectedMonth.year &&
+    final effectiveSelectedMonth = availableMonths.firstWhere(
+      (month) =>
+          month.year == _selectedMonth.year &&
           month.month == _selectedMonth.month,
+      orElse: () => availableMonths.first,
     );
 
-    if (!selectedMonthExists && availableMonths.isNotEmpty) {
+    if (effectiveSelectedMonth != _selectedMonth) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-
-        setState(() {
-          _selectedMonth = availableMonths.first;
-        });
+        setState(() => _selectedMonth = effectiveSelectedMonth);
       });
     }
 
     final canGoToNewerMonth =
-        availableMonths.isNotEmpty &&
-            availableMonths.first.isAfter(_selectedMonth);
-
+        availableMonths.first.isAfter(effectiveSelectedMonth);
     final canGoToOlderMonth =
-        availableMonths.isNotEmpty &&
-            availableMonths.last.isBefore(_selectedMonth);
+        availableMonths.last.isBefore(effectiveSelectedMonth);
 
     return SafeArea(
       child: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.fromLTRB(20, 18, 20, 90),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Dashboard Header.
+            // Dashboard Header
             Row(
               children: [
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
+                      Text(
                         'Welcome back,',
                         style: TextStyle(
-                          color: AppColors.textSecondary,
+                          color: colors.textSecondary,
                           fontSize: 13,
                         ),
                       ),
-                      const SizedBox(height: 5),
+                      const SizedBox(height: 4),
                       Text(
-                        '${preferences.profileName} 👋',
+                        preferences.profileName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          fontSize: 23,
-                          fontWeight: FontWeight.bold,
+                          fontSize: 24,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.3,
                         ),
                       ),
                     ],
                   ),
                 ),
-                const CircleAvatar(
-                  radius: 23,
-                  backgroundColor: AppColors.surfaceLight,
-                  child: Icon(
-                    Icons.person_outline,
-                    color: AppColors.primary,
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: authState.isCloudUser
+                        ? AppColors.primary.withValues(alpha: 0.14)
+                        : colors.surfaceSubtle,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: authState.isCloudUser
+                          ? AppColors.primary.withValues(alpha: 0.4)
+                          : colors.border,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        authState.isCloudUser
+                            ? Icons.cloud_done_rounded
+                            : Icons.offline_pin_outlined,
+                        size: 15,
+                        color: authState.isCloudUser
+                            ? primary
+                            : colors.textSecondary,
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        authState.isCloudUser ? 'Synced' : 'Guest',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: authState.isCloudUser
+                              ? primary
+                              : colors.textSecondary,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
             ),
 
-            const SizedBox(height: 25),
+            const SizedBox(height: 20),
 
-            const Text(
-              'My Wallet',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-
-            const SizedBox(height: 12),
-
-            // All-time balance.
             BalanceCard(
               balance: allTimeBalance,
               income: allTimeIncome,
               expense: allTimeExpense,
             ),
 
-            const SizedBox(height: 28),
+            if (exceededCategories.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: AppColors.expense.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: AppColors.expense.withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.warning_amber_rounded,
+                      color: AppColors.expense,
+                      size: 22,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Budget limit crossed for ${exceededCategories.join(', ')} in ${_formatMonth(effectiveSelectedMonth)}.',
+                        style: TextStyle(
+                          color: colors.textPrimary,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
 
-            // Monthly selector.
+            const SizedBox(height: 26),
+
+            // Monthly Selector
             const Text(
               'Monthly Overview',
               style: TextStyle(
-                fontSize: 19,
-                fontWeight: FontWeight.bold,
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
               ),
             ),
-
             const SizedBox(height: 12),
 
             Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 10,
-                vertical: 5,
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               decoration: BoxDecoration(
-                color: AppColors.surface,
+                color: colors.surface,
                 borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: AppColors.textSecondary.withValues(
-                    alpha: 0.2,
-                  ),
-                ),
+                border: Border.all(color: colors.border),
               ),
               child: Row(
                 children: [
                   IconButton(
-                    onPressed: canGoToOlderMonth
-                        ? () => _changeMonth(-1)
-                        : null,
-                    icon: const Icon(Icons.chevron_left),
-                    color: AppColors.primary,
+                    onPressed:
+                        canGoToOlderMonth ? () => _changeMonth(-1) : null,
+                    icon: const Icon(Icons.chevron_left_rounded),
+                    color: primary,
                     tooltip: 'Previous month',
                   ),
                   Expanded(
                     child: DropdownButtonHideUnderline(
                       child: DropdownButton<DateTime>(
-                        value: availableMonths.any(
-                              (month) =>
-                          month.year == _selectedMonth.year &&
-                              month.month == _selectedMonth.month,
-                        )
-                            ? _selectedMonth
-                            : availableMonths.first,
+                        value: effectiveSelectedMonth,
                         isExpanded: true,
                         alignment: Alignment.center,
-                        icon: const Icon(
-                          Icons.keyboard_arrow_down,
-                          color: AppColors.primary,
+                        icon: Icon(
+                          Icons.keyboard_arrow_down_rounded,
+                          color: primary,
                         ),
                         items: availableMonths.map((month) {
                           return DropdownMenuItem<DateTime>(
@@ -443,7 +416,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         }).toList(),
                         onChanged: (value) {
                           if (value == null) return;
-
                           setState(() {
                             _selectedMonth = value;
                             _searchController.clear();
@@ -454,20 +426,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     ),
                   ),
                   IconButton(
-                    onPressed: canGoToNewerMonth
-                        ? () => _changeMonth(1)
-                        : null,
-                    icon: const Icon(Icons.chevron_right),
-                    color: AppColors.primary,
+                    onPressed: canGoToNewerMonth ? () => _changeMonth(1) : null,
+                    icon: const Icon(Icons.chevron_right_rounded),
+                    color: primary,
                     tooltip: 'Next month',
                   ),
                 ],
               ),
             ),
 
-            const SizedBox(height: 18),
+            const SizedBox(height: 14),
 
-            // Monthly Income and Expense.
+            // Monthly Summary Cards
             Row(
               children: [
                 Expanded(
@@ -475,7 +445,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     title: 'Monthly Income',
                     amount: monthlyIncome,
                     currencySymbol: currencySymbol,
-                    icon: Icons.trending_up,
+                    icon: Icons.trending_up_rounded,
                     color: AppColors.income,
                     count: monthlyIncomeCount,
                   ),
@@ -486,7 +456,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     title: 'Monthly Expense',
                     amount: monthlyExpense,
                     currencySymbol: currencySymbol,
-                    icon: Icons.trending_down,
+                    icon: Icons.trending_down_rounded,
                     color: AppColors.expense,
                     count: monthlyExpenseCount,
                   ),
@@ -494,9 +464,34 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ],
             ),
 
-            const SizedBox(height: 28),
+            const SizedBox(height: 26),
 
-            // Monthly Transactions.
+            // Monthly Spending Chart
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  'Weekly Spending',
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  _formatMonth(effectiveSelectedMonth),
+                  style: TextStyle(
+                    color: colors.textSecondary,
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            SpendingChart(selectedMonth: effectiveSelectedMonth),
+
+            const SizedBox(height: 26),
+
+            // Monthly Transactions Section
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -504,109 +499,73 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   'Monthly Transactions',
                   style: TextStyle(
                     fontSize: 17,
-                    fontWeight: FontWeight.bold,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
                 Text(
                   '${monthlyTransactions.length} records',
-                  style: const TextStyle(
-                    color: AppColors.textSecondary,
+                  style: TextStyle(
+                    color: colors.textSecondary,
                     fontSize: 12,
                   ),
                 ),
               ],
             ),
 
-            const SizedBox(height: 15),
+            const SizedBox(height: 12),
 
-            // Search.
             TextField(
               controller: _searchController,
-              onChanged: (value) {
-                setState(() {});
-              },
+              onChanged: (_) => setState(() {}),
               decoration: InputDecoration(
                 hintText: 'Search transactions...',
-                prefixIcon: const Icon(Icons.search),
+                prefixIcon: const Icon(Icons.search_rounded),
                 suffixIcon: _searchController.text.isNotEmpty
                     ? IconButton(
-                  onPressed: () {
-                    _searchController.clear();
-                    setState(() {});
-                  },
-                  icon: const Icon(Icons.close),
-                )
+                        onPressed: () {
+                          _searchController.clear();
+                          setState(() {});
+                        },
+                        icon: const Icon(Icons.close_rounded),
+                      )
                     : null,
-                filled: true,
-                fillColor: AppColors.surface,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide.none,
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide(
-                    color: AppColors.textSecondary.withValues(
-                      alpha: 0.2,
-                    ),
-                  ),
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: const BorderSide(
-                    color: AppColors.primary,
-                    width: 1.5,
-                  ),
-                ),
               ),
             ),
 
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
 
-            // Category Filter.
             Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 14,
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 14),
               decoration: BoxDecoration(
-                color: AppColors.surface,
+                color: colors.surface,
                 borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: AppColors.textSecondary.withValues(
-                    alpha: 0.2,
-                  ),
-                ),
+                border: Border.all(color: colors.border),
               ),
               child: Row(
                 children: [
-                  const Icon(
-                    Icons.filter_list,
-                    color: AppColors.primary,
-                  ),
-                  const SizedBox(width: 12),
+                  Icon(Icons.filter_list_rounded, color: primary, size: 20),
+                  const SizedBox(width: 10),
                   const Text(
                     'Category:',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                    ),
+                    style: TextStyle(fontWeight: FontWeight.w600),
                   ),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: 10),
                   Expanded(
                     child: DropdownButtonHideUnderline(
                       child: DropdownButton<String>(
                         value: _selectedCategory,
                         isExpanded: true,
-                        items: _categories.map((category) {
-                          return DropdownMenuItem<String>(
-                            value: category,
-                            child: Text(category),
-                          );
-                        }).toList(),
+                        items: AppCategories.allFilterCategories
+                            .map(
+                              (category) => DropdownMenuItem<String>(
+                                value: category,
+                                child: Text(category),
+                              ),
+                            )
+                            .toList(),
                         onChanged: (value) {
                           if (value != null) {
-                            setState(() {
-                              _selectedCategory = value;
-                            });
+                            setState(() => _selectedCategory = value);
                           }
                         },
                       ),
@@ -616,122 +575,42 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ),
             ),
 
-            const SizedBox(height: 15),
-
-            // Transaction List.
-            if (monthlyTransactions.isEmpty)
-              _NoMonthlyTransactions(
-                month: _formatMonth(_selectedMonth),
-              )
-            else if (filteredTransactions.isEmpty)
-              const _NoSearchResults()
-            else
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '${filteredTransactions.length} transactions found',
-                    style: const TextStyle(
-                      color: AppColors.textSecondary,
-                      fontSize: 12,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  ListView.separated(
-                    shrinkWrap: true,
-                    physics:
-                    const NeverScrollableScrollPhysics(),
-                    itemCount: filteredTransactions.length,
-                    separatorBuilder: (_, _) =>
-                    const SizedBox(height: 10),
-                    itemBuilder: (context, index) {
-                      final item = filteredTransactions[index];
-
-                      return _TransactionItem(
-                        title: item.title,
-                        amount: item.amount,
-                        category: item.category,
-                        isIncome: item.isIncome,
-                        currencySymbol: currencySymbol,
-                        onEdit: () {
-                          _openTransactionScreen(
-                            transaction: item,
-                          );
-                        },
-                        onDelete: () {
-                          _deleteTransaction(
-                            context,
-                            ref,
-                            item.id,
-                            item.title,
-                          );
-                        },
-                      );
-                    },
-                  ),
-                ],
-              ),
-
-            const SizedBox(height: 28),
-
-            // Monthly Spending Chart.
-            const Text(
-              'Monthly Spending Activity',
-              style: TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-
-            const SizedBox(height: 5),
-
-            Text(
-              _formatMonth(_selectedMonth),
-              style: const TextStyle(
-                color: AppColors.textSecondary,
-                fontSize: 12,
-              ),
-            ),
-
             const SizedBox(height: 14),
 
-            SpendingChart(
-              selectedMonth: _selectedMonth,
-            ),
-
-            const SizedBox(height: 28),
-
-            // Recent Transactions.
-            const Text(
-              'Recent Transactions',
-              style: TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-
-            const SizedBox(height: 10),
-
-            if (recentTransactions.isEmpty)
-              const Center(
-                child: Padding(
-                  padding: EdgeInsets.all(25),
-                  child: Text(
-                    'No transactions this month',
-                    style: TextStyle(
-                      color: AppColors.textSecondary,
-                    ),
-                  ),
-                ),
+            if (monthlyTransactions.isEmpty)
+              _EmptyCard(
+                icon: Icons.receipt_long_outlined,
+                title: 'No transactions this month',
+                subtitle:
+                    'Tap the + button to add your first record for ${_formatMonth(effectiveSelectedMonth)}.',
               )
-            else
-              ...recentTransactions.take(3).map(
-                    (transaction) => TransactionTile(
-                  transaction: transaction,
-                ),
+            else if (filteredTransactions.isEmpty)
+              const _EmptyCard(
+                icon: Icons.search_off_rounded,
+                title: 'No matching transactions',
+                subtitle: 'Try a different search keyword or category filter.',
+              )
+            else ...[
+              Text(
+                '${filteredTransactions.length} transactions found',
+                style: TextStyle(color: colors.textSecondary, fontSize: 12),
               ),
-
-            const SizedBox(height: 20),
+              const SizedBox(height: 10),
+              ListView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: filteredTransactions.length,
+                itemBuilder: (context, index) {
+                  final item = filteredTransactions[index];
+                  return TransactionTile(
+                    transaction: item,
+                    onEdit: () => _openTransactionScreen(transaction: item),
+                    onDelete: () =>
+                        _deleteTransaction(context, item.id, item.title),
+                  );
+                },
+              ),
+            ],
           ],
         ),
       ),
@@ -739,7 +618,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 }
 
-// Summary Card.
 class _SummaryCard extends StatelessWidget {
   final String title;
   final double amount;
@@ -759,47 +637,53 @@ class _SummaryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.appColors;
+    final fmt = NumberFormat('#,##0.##');
+
     return Container(
-      padding: const EdgeInsets.all(15),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: AppColors.textSecondary.withValues(
-            alpha: 0.15,
-          ),
-        ),
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: colors.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, color: color, size: 22),
-          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(icon, color: color, size: 19),
+          ),
+          const SizedBox(height: 12),
           Text(
             title,
-            style: const TextStyle(
-              color: AppColors.textSecondary,
+            style: TextStyle(
+              color: colors.textSecondary,
               fontSize: 12,
               fontWeight: FontWeight.w600,
             ),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 4),
           Text(
-            '$currencySymbol ${amount.toStringAsFixed(2)}',
+            '$currencySymbol${fmt.format(amount)}',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: color,
-              fontSize: 17,
-              fontWeight: FontWeight.bold,
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
             ),
           ),
-          const SizedBox(height: 5),
+          const SizedBox(height: 4),
           Text(
-            '$count records',
-            style: const TextStyle(
-              color: AppColors.textSecondary,
-              fontSize: 11,
+            '$count ${count == 1 ? 'record' : 'records'}',
+            style: TextStyle(
+              color: colors.textSecondary,
+              fontSize: 11.5,
             ),
           ),
         ],
@@ -808,225 +692,42 @@ class _SummaryCard extends StatelessWidget {
   }
 }
 
-// Individual Transaction Item.
-class _TransactionItem extends StatelessWidget {
+class _EmptyCard extends StatelessWidget {
+  final IconData icon;
   final String title;
-  final double amount;
-  final String category;
-  final bool isIncome;
-  final String currencySymbol;
-  final VoidCallback onEdit;
-  final VoidCallback onDelete;
+  final String subtitle;
 
-  const _TransactionItem({
+  const _EmptyCard({
+    required this.icon,
     required this.title,
-    required this.amount,
-    required this.category,
-    required this.isIncome,
-    required this.currencySymbol,
-    required this.onEdit,
-    required this.onDelete,
+    required this.subtitle,
   });
 
   @override
   Widget build(BuildContext context) {
-    final color = isIncome
-        ? AppColors.income
-        : AppColors.expense;
+    final colors = context.appColors;
 
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: 12,
-        vertical: 14,
-      ),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: AppColors.textSecondary.withValues(
-            alpha: 0.12,
-          ),
-        ),
-      ),
-      child: Row(
-        children: [
-          Container(
-            height: 44,
-            width: 44,
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Icon(
-              isIncome
-                  ? Icons.arrow_downward
-                  : Icons.arrow_upward,
-              color: color,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 5),
-                Text(
-                  category,
-                  style: const TextStyle(
-                    color: AppColors.textSecondary,
-                    fontSize: 12,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 5),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                '${isIncome ? '+' : '-'}$currencySymbol ${amount.toStringAsFixed(2)}',
-                style: TextStyle(
-                  color: color,
-                  fontSize: 13,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  IconButton(
-                    onPressed: onEdit,
-                    tooltip: 'Edit transaction',
-                    visualDensity: VisualDensity.compact,
-                    constraints: const BoxConstraints(
-                      minWidth: 32,
-                      minHeight: 32,
-                    ),
-                    padding: EdgeInsets.zero,
-                    icon: const Icon(
-                      Icons.edit_outlined,
-                      color: AppColors.primary,
-                      size: 19,
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: onDelete,
-                    tooltip: 'Delete transaction',
-                    visualDensity: VisualDensity.compact,
-                    constraints: const BoxConstraints(
-                      minWidth: 32,
-                      minHeight: 32,
-                    ),
-                    padding: EdgeInsets.zero,
-                    icon: const Icon(
-                      Icons.delete_outline,
-                      color: Colors.redAccent,
-                      size: 19,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// No Monthly Transactions.
-class _NoMonthlyTransactions extends StatelessWidget {
-  final String month;
-
-  const _NoMonthlyTransactions({
-    required this.month,
-  });
-
-  @override
-  Widget build(BuildContext context) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(vertical: 35),
+      padding: const EdgeInsets.symmetric(vertical: 34, horizontal: 20),
       decoration: BoxDecoration(
-        color: AppColors.surface,
+        color: colors.surface,
         borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: colors.border),
       ),
       child: Column(
         children: [
-          const Icon(
-            Icons.receipt_long_outlined,
-            size: 45,
-            color: AppColors.textSecondary,
-          ),
+          Icon(icon, size: 42, color: colors.textSecondary),
           const SizedBox(height: 12),
-          const Text(
-            'No transactions this month',
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-            ),
+          Text(
+            title,
+            style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: 6),
           Text(
-            'No records found for $month.',
+            subtitle,
             textAlign: TextAlign.center,
-            style: const TextStyle(
-              color: AppColors.textSecondary,
-              fontSize: 12,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// No Search Results.
-class _NoSearchResults extends StatelessWidget {
-  const _NoSearchResults();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(vertical: 30),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(18),
-      ),
-      child: const Column(
-        children: [
-          Icon(
-            Icons.search_off,
-            size: 40,
-            color: AppColors.textSecondary,
-          ),
-          SizedBox(height: 10),
-          Text(
-            'No matching transactions found',
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          SizedBox(height: 5),
-          Text(
-            'Try another search or category.',
-            style: TextStyle(
-              color: AppColors.textSecondary,
-              fontSize: 12,
-            ),
+            style: TextStyle(color: colors.textSecondary, fontSize: 12.5),
           ),
         ],
       ),
